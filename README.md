@@ -68,11 +68,7 @@ There is also **Continue using the web version** to close the dialog. The dialog
 
 ### Where the APK comes from
 
-1. **GitHub Releases (preferred).** Set the repository once, e.g. in `.env.production`:
-   ```
-   VITE_GITHUB_REPO=your-name/pokerly
-   ```
-   or edit `DEFAULT_GITHUB_REPO` in `src/lib/download.ts`. At runtime the dialog asks `https://api.github.com/repos/<owner>/<repo>/releases/latest` for the latest **published** (non-draft, non-prerelease) release and uses its `.apk` asset. The version (`tag_name`) and file size come from GitHub, so a new release appears on the website without redeploying the website. If no release or no `.apk` asset exists yet, the dialog falls back to the APK published with the website (step 2); if that is also missing, it shows a clear "No Android app has been published yet" message instead of a broken button.
+1. **GitHub Releases (preferred).** Configured repository: `medhanshray3-rgb/Pokerly` (`DEFAULT_GITHUB_REPO` in `src/lib/download.ts`, overridable with `VITE_GITHUB_REPO=owner/repo`). The current release is `v1.0.0` with asset `Pokerly-Android-v1.0.apk`. At runtime the dialog asks `https://api.github.com/repos/<owner>/<repo>/releases/latest` for the latest **published** (non-draft, non-prerelease) release and uses its `.apk` asset. The version (`tag_name`) and file size come from GitHub, so a new release appears on the website without redeploying the website. If no release or no `.apk` asset exists yet, the dialog falls back to the APK published with the website (step 2); if that is also missing, it shows a clear "No Android app has been published yet" message instead of a broken button.
 2. **Published with the website.** `node scripts/prepare-download.mjs` copies `builds/pokerly-release.apk` to `dist/downloads/pokerly-android.apk` and writes `dist/downloads/latest.json` (version, size, SHA-256). These files are deployed with the site, so the download works out of the box. The APK is copied **after** `npx cap sync android`, so the APK never contains a copy of itself, and the APK is not in the service-worker precache.
 
 Rebuild and publish the APK, then refresh `dist/downloads`:
@@ -91,27 +87,18 @@ npm run download:prepare
 
 ### Publish the APK to GitHub Releases
 
-This workspace is not a git repository and has no GitHub login, so no release was published from here. To publish it once:
+The repository is `https://github.com/medhanshray3-rgb/Pokerly` and the first release is published at `https://github.com/medhanshray3-rgb/Pokerly/releases/tag/v1.0.0` with the asset `Pokerly-Android-v1.0.apk`. The website reads the latest published release from the GitHub API, so new releases appear automatically after upload.
+
+To publish a release from the command line, install the GitHub CLI (`https://cli.github.com`) and run:
 
 ```bash
-# 1. Create an empty repository on GitHub named pokerly (or any name).
-# 2. From the project root:
-git init
-git add .
-# .gitignore must exclude android/keystore.properties, android/app/*.jks, node_modules, dist, builds
-git commit -m "Pokerly"
-git branch -M main
-git remote add origin https://github.com/<owner>/pokerly.git
-git push -u origin main
-
-# 3. Publish the APK as a release (GitHub CLI: https://cli.github.com)
 gh release create v1.0.0 builds/pokerly-release.apk \
-  --repo <owner>/pokerly \
+  --repo medhanshray3-rgb/Pokerly \
   --title "Pokerly 1.0.0" \
   --notes "Android release of Pokerly."
 ```
 
-Without the GitHub CLI, open **Releases → Draft a new release** on the repository page, choose tag `v1.0.0`, and attach `builds/pokerly-release.apk`. Set `VITE_GITHUB_REPO=<owner>/pokerly` and rebuild/redeploy the website once so the dialog reads that repository.
+Without the GitHub CLI, open **Releases → Draft a new release** on the repository page, choose a tag such as `v1.0.0`, and attach `builds/pokerly-release.apk` renamed to `Pokerly-Android-v1.0.apk`.
 
 ### Updating the app in a future release
 

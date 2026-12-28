@@ -2,6 +2,7 @@ export type ApkSource = 'github' | 'site';
 
 export interface ApkRelease {
   version: string;
+  fileName: string;
   sizeBytes: number;
   url: string;
   source: ApkSource;
@@ -12,7 +13,7 @@ export interface ApkRelease {
 // APK from GitHub Releases. When it is empty, or no release with an APK asset
 // exists yet, the site serves the APK that was published with the website in
 // /downloads/ (written by scripts/prepare-download.mjs).
-const DEFAULT_GITHUB_REPO = '';
+const DEFAULT_GITHUB_REPO = 'medhanshray3-rgb/Pokerly';
 
 export const SITE_APK_MANIFEST = '/downloads/latest.json';
 export const SITE_APK_PATH = '/downloads/pokerly-android.apk';
@@ -31,7 +32,7 @@ export function formatBytes(bytes: number): string {
 
 export function apkFileName(version: string): string {
   const safe = version.replace(/[^0-9A-Za-z._-]/g, '') || 'latest';
-  return `pokerly-android-${safe}.apk`;
+  return `Pokerly-Android-v${safe}.apk`;
 }
 
 export type ApkCheck =
@@ -71,6 +72,7 @@ async function fetchGithubRelease(repo: string): Promise<ApkCheck> {
     state: 'ready',
     release: {
       version: String(data.tag_name || 'latest').replace(/^v/i, ''),
+      fileName: String(asset.name),
       sizeBytes: Number(asset.size) || 0,
       url: String(asset.browser_download_url),
       source: 'github',
@@ -86,10 +88,12 @@ async function fetchSiteApk(): Promise<ApkCheck> {
   const data = res.data;
   if (!data || !data.version) return { state: 'none' };
   const file = typeof data.file === 'string' && /^[A-Za-z0-9._-]+\.apk$/.test(data.file) ? data.file : 'pokerly-android.apk';
+  const version = String(data.version);
   return {
     state: 'ready',
     release: {
-      version: String(data.version),
+      version,
+      fileName: apkFileName(version),
       sizeBytes: Number(data.sizeBytes) || 0,
       url: `/downloads/${file}`,
       source: 'site',
@@ -144,7 +148,7 @@ export async function downloadApk(
     const res = await fetch(release.url, { cache: 'no-store' });
     if (!res.ok) return false;
     const total = Number(res.headers.get('content-length')) || release.sizeBytes || 0;
-    const fileName = apkFileName(release.version);
+    const fileName = release.fileName || apkFileName(release.version);
 
     if (!res.body) {
       const blob = await res.blob();
@@ -177,7 +181,7 @@ export async function downloadApk(
 export function triggerDirectDownload(release: ApkRelease): void {
   const a = document.createElement('a');
   a.href = release.url;
-  a.download = apkFileName(release.version);
+  a.download = release.fileName || apkFileName(release.version);
   a.rel = 'noopener';
   a.style.display = 'none';
   document.body.appendChild(a);
