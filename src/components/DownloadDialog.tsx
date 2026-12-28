@@ -31,6 +31,7 @@ export function DownloadDialog() {
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [downloadError, setDownloadError] = useState('');
+  const [downloadStarted, setDownloadStarted] = useState(false);
   const [installAvailable, setInstallAvailable] = useState(() => getInstallPrompt() !== null);
   const [installed, setInstalled] = useState(false);
   const [retry, setRetry] = useState<() => void>(() => () => {});
@@ -47,6 +48,7 @@ export function DownloadDialog() {
       setState('loading');
       setRelease(null);
       setDownloadError('');
+      setDownloadStarted(false);
       setProgress(null);
       setDownloading(false);
       setInstalled(false);
@@ -86,13 +88,21 @@ export function DownloadDialog() {
   const startDownload = async () => {
     if (!release || downloading) return;
     setDownloadError('');
+    setDownloadStarted(false);
+    if (release.source === 'github') {
+      // GitHub release files do not allow cross-origin streaming, so start a
+      // normal download directly from the release asset.
+      triggerDirectDownload(release);
+      setDownloadStarted(true);
+      return;
+    }
     setDownloading(true);
     setProgress({ loaded: 0, total: release.sizeBytes });
     const ok = await downloadApk(release, (loaded, total) => {
       setProgress({ loaded, total: total || release.sizeBytes });
     });
     if (!ok) {
-      // Cross-origin streaming was blocked. Use a normal download link.
+      // Streaming was blocked. Use a normal download link.
       triggerDirectDownload(release);
       setDownloadError('Your browser started the download directly. If nothing happens, tap the button again and allow downloads for this site.');
     }
@@ -224,6 +234,13 @@ export function DownloadDialog() {
                 {downloading && percent === 100 && (
                   <p className="flex items-center justify-center gap-1.5 text-center text-xs text-poker-accent" role="status">
                     <CheckCircle2 size={14} /> Download complete. Open the file to install.
+                  </p>
+                )}
+
+                {downloadStarted && (
+                  <p className="flex items-start gap-1.5 text-sm text-poker-accent" role="status">
+                    <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+                    <span>Your download has started. Look for <strong className="break-all">{release.fileName}</strong> in your browser downloads.</span>
                   </p>
                 )}
 
