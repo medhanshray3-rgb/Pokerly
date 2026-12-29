@@ -4,7 +4,7 @@ import { useGameStore } from '../store/useGameStore';
 import { CURRENCY_SYMBOL } from '../lib/types';
 import { formatMoneyCompact } from '../lib/money';
 import { savePdf } from '../lib/exportPdf';
-import { jsPDF } from 'jspdf';
+import { buildSettlementPdf } from '../lib/settlementPdf';
 
 export function Settlement() {
   const current = useGameStore(s => s.current);
@@ -26,21 +26,7 @@ export function Settlement() {
     setPdfError('');
     setPdfNote('');
     try {
-      const doc = new jsPDF();
-      doc.text('Pokerly Settlement Summary', 10, 10);
-      doc.text(current.name, 10, 18);
-      let y = 28;
-      doc.text('Player Results:', 10, y); y += 8;
-      for (const r of netResults) {
-        doc.text(`${r.name}: ${formatMoneyCompact(r.net, sym)}`, 10, y); y += 6;
-      }
-      y += 4;
-      doc.text('Payments:', 10, y); y += 8;
-      for (const p of current.settlements) {
-        const from = current.players.find(x => x.id === p.fromPlayerId)?.name;
-        const to = current.players.find(x => x.id === p.toPlayerId)?.name;
-        doc.text(`${from} -> ${to}: ${formatMoneyCompact(p.amount, sym)} (${p.status})`, 10, y); y += 6;
-      }
+      const doc = buildSettlementPdf(current);
       const result = await savePdf(doc, 'pokerly-settlement.pdf');
       if (result === 'shared') setPdfNote('Choose where to save or send the PDF.');
     } catch (e: any) {
