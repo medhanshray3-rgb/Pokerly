@@ -34,8 +34,41 @@ const C = {
   neutralPill: '#E2E8F0',
 };
 
+// Squeeze drawings vertically by k so the whole report fits on one page.
+// X positions stay the same, so the page keeps its full width.
+function squeezed(doc: jsPDF, k: number): jsPDF {
+  if (k === 1) return doc;
+  return new Proxy(doc, {
+    get(target, prop: string) {
+      const fn = (target as unknown as Record<string, unknown>)[prop];
+      if (typeof fn !== 'function') return fn;
+      const call = fn as (...args: unknown[]) => unknown;
+      switch (prop) {
+        case 'setFontSize':
+          return (size: number) => call.call(target, size * k);
+        case 'rect':
+          return (x: number, y: number, w: number, h: number, style?: string) =>
+            call.call(target, x, y * k, w, h * k, style);
+        case 'roundedRect':
+          return (x: number, y: number, w: number, h: number, rx: number, ry: number, style?: string) =>
+            call.call(target, x, y * k, w, h * k, rx * k, ry * k, style);
+        case 'circle':
+          return (x: number, y: number, r: number, style?: string) =>
+            call.call(target, x, y * k, r * k, style);
+        case 'line':
+          return (x1: number, y1: number, x2: number, y2: number) =>
+            call.call(target, x1, y1 * k, x2, y2 * k);
+        case 'text':
+          return (text: string, x: number, y: number, opts?: unknown) =>
+            call.call(target, text, x, y * k, opts);
+        default:
+          return (...args: unknown[]) => call.apply(target, args);
+      }
+    },
+  }) as jsPDF;
+}
+
 function buildSettlementPdf(session: Session): jsPDF {
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const sym = CURRENCY_SYMBOL[session.currency];
 
   // jsPDF core fonts cannot draw the rupee sign, so use "Rs" for INR.
@@ -52,7 +85,7 @@ function buildSettlementPdf(session: Session): jsPDF {
   };
 
   // Trim text with an ellipsis so it always fits in its column.
-  const fit = (text: string, maxWidth: number): string => {
+  const fit = (doc: jsPDF, text: string, maxWidth: number): string => {
     if (doc.getTextWidth(text) <= maxWidth) return text;
     let t = text;
     while (t.length > 1 && doc.getTextWidth(`${t}...`) > maxWidth) t = t.slice(0, -1);
@@ -77,35 +110,10 @@ function buildSettlementPdf(session: Session): jsPDF {
     .filter(p => p.status !== 'completed')
     .reduce((s, p) => s + p.amount, 0);
 
-  // Draw the page background and the header. Compact pages are used after
-  // the first page break. Returns the y position where content starts.
-  const drawPage = (compact: boolean): number => {
+  // Draw the whole report on one page. Returns the y position of the content end.
+  const paint = (doc: jsPDF): number => {
     doc.setFillColor(C.bg);
     doc.rect(0, 0, PAGE_W, PAGE_H, 'F');
-
-    if (compact) {
-      doc.setFillColor(C.ink);
-      doc.rect(0, 0, PAGE_W, 18, 'F');
-      doc.setFillColor(C.emerald);
-      doc.rect(0, 18, PAGE_W, 1.4, 'F');
-
-      doc.setFillColor(C.emerald);
-      doc.roundedRect(M, 5, 8, 8, 2, 2, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
-      doc.setTextColor(C.ink);
-      doc.text('P', M + 4, 10.9, { align: 'center' });
-
-      doc.setTextColor(C.white);
-      doc.setFontSize(12);
-      doc.text('Pokerly Settlement', M + 11, 10.6);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9);
-      doc.setTextColor(C.headerSub);
-      doc.text(fit(session.name, 90), PAGE_W - M, 10.6, { align: 'right' });
-      return 27;
-    }
 
     // Full header banner.
     doc.setFillColor(C.ink);
@@ -140,303 +148,284 @@ function buildSettlementPdf(session: Session): jsPDF {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(C.headerSub);
-    doc.text(fit(`${session.name}  ·  Played on ${dateText}`, 120), M + 18, 28.8);
+    doc.text(fit(doc, `${session.name}  ·  Played on ${dateText}`, 120), M + 18, 29.5);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(C.emeraldLight);
     doc.setCharSpace(0.6);
-    doc.text('FINAL SETTLEMENT', PAGE_W - M, 28.8, { align: 'right' });
+    doc.text('FINAL SETTLEMENT', PAGE_W - M, 29.5, { align: 'right' });
     doc.setCharSpace(0);
 
-    return 52;
-  };
+    let y = 52;
 
-  const sectionTitle = (text: string, sub: string | undefined, y: number): number => {
-    doc.setFillColor(C.emerald);
-    doc.roundedRect(M, y - 4.2, 2.2, 5.4, 1.1, 1.1, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
-    doc.setTextColor(C.ink);
-    doc.text(text, M + 6, y);
-    if (sub) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
+    const sectionTitle = (text: string, sub: string | undefined, top: number): number => {
+      doc.setFillColor(C.emerald);
+      doc.roundedRect(M, top - 4.2, 2.2, 5.4, 1.1, 1.1, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(C.ink);
+      doc.text(text, M + 6, top);
+      if (sub) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(C.muted);
+        doc.text(sub, M + 6, top + 4.4);
+        return top + 9;
+      }
+      return top + 6;
+    };
+
+    const statCard = (x: number, top: number, w: number, label: string, value: string, accent: string, valueColor: string) => {
+      const h = 23;
+      doc.setFillColor(C.white);
+      doc.setDrawColor(C.line);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(x, top, w, h, 3, 3, 'FD');
+      doc.setFillColor(accent);
+      doc.roundedRect(x + 4, top + 4.5, 2, h - 9, 1, 1, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
       doc.setTextColor(C.muted);
-      doc.text(sub, M + 6, y + 4.4);
-      return y + 9;
-    }
-    return y + 6;
-  };
+      doc.setCharSpace(0.4);
+      doc.text(label, x + 9, top + 8.6);
+      doc.setCharSpace(0);
 
-  const statCard = (x: number, y: number, w: number, label: string, value: string, accent: string, valueColor: string) => {
-    const h = 23;
-    doc.setFillColor(C.white);
-    doc.setDrawColor(C.line);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(x, y, w, h, 3, 3, 'FD');
-    doc.setFillColor(accent);
-    doc.roundedRect(x + 4, y + 4.5, 2, h - 9, 1, 1, 'F');
+      doc.setFontSize(13.5);
+      doc.setTextColor(valueColor);
+      doc.text(fit(doc, value, w - 13), x + 9, top + 17.4);
+    };
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(C.muted);
-    doc.setCharSpace(0.4);
-    doc.text(label, x + 9, y + 8.6);
-    doc.setCharSpace(0);
-
-    doc.setFontSize(13.5);
-    doc.setTextColor(valueColor);
-    doc.text(fit(value, w - 13), x + 9, y + 17.4);
-  };
-
-  // Weekday names are not needed; keep locale-free number formatting above.
-
-  let y = drawPage(false);
-
-  // Summary cards.
-  const gap = 4;
-  const cardW = (W - gap * 2) / 3;
-  const thirdValue = payments.length === 0
-    ? 'None'
-    : pendingAmount > 0
-      ? money(pendingAmount)
-      : 'All paid';
-  statCard(M, y, cardW, 'HANDS PLAYED', String(handsPlayed), C.emerald, C.ink);
-  statCard(M + cardW + gap, y, cardW, 'TOTAL BUY-IN', money(totalBuyIn), C.emerald, C.ink);
-  statCard(
-    M + (cardW + gap) * 2, y, cardW, 'STILL TO PAY', thirdValue,
-    pendingAmount > 0 ? C.amber : C.emerald,
-    pendingAmount > 0 ? C.amber : C.emeraldDark,
-  );
-  y += 23 + 6;
-
-  // Player results table.
-  const col = { rank: 5, name: 13, buyIn: 112, stack: 145, net: W - 5 };
-  const drawTableHeader = (top: number): number => {
-    const h = 9;
-    doc.setFillColor(C.ink);
-    doc.roundedRect(M, top, W, h, 2.5, 2.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.setTextColor(C.headerSub);
-    doc.text('#', M + col.rank, top + 5.9, { align: 'center' });
-    doc.text('PLAYER', M + col.name, top + 5.9);
-    doc.text('BUY-IN', M + col.buyIn, top + 5.9, { align: 'right' });
-    doc.text('FINAL STACK', M + col.stack, top + 5.9, { align: 'right' });
-    doc.text('NET GAIN / LOSS', M + col.net, top + 5.9, { align: 'right' });
-    return top + h;
-  };
-
-  y = sectionTitle('Player Results', 'Total gain or loss for each player at the end of the game.', y + 2);
-  y = drawTableHeader(y);
-
-  results.forEach((r, i) => {
-    const rowH = 11;
-    if (y + rowH > BOTTOM) {
-      y = drawPage(true);
-      y = drawTableHeader(y);
-    }
-    const cy = y + rowH / 2;
-    if (i % 2 === 1) {
-      doc.setFillColor(C.mintRow);
-      doc.rect(M, y, W, rowH, 'F');
-    }
-
-    const positive = r.net > 0;
-    const negative = r.net < 0;
-
-    // Rank badge.
-    doc.setFillColor(positive ? C.emerald : C.neutral);
-    doc.circle(M + col.rank, cy, 3, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(positive ? C.white : C.muted);
-    doc.text(String(i + 1), M + col.rank, cy + 1.05, { align: 'center' });
-
-    // Player name.
-    doc.setFontSize(10);
-    doc.setTextColor(C.ink);
-    doc.text(fit(r.name, 66), M + col.name, cy + 1.25);
-
-    // Buy-in and final stack.
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(C.muted);
-    doc.text(money(r.buyIn), M + col.buyIn, cy + 1.15, { align: 'right' });
-    doc.text(money(r.stack), M + col.stack, cy + 1.15, { align: 'right' });
-
-    // Net gain or loss pill.
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.6);
-    const netText = fit(money(r.net, true), 34);
-    const pillW = Math.max(24, doc.getTextWidth(netText) + 8);
-    const pillH = 7;
-    const pillX = M + col.net - pillW;
-    doc.setFillColor(positive ? '#D1FAE5' : negative ? C.redSoft : C.neutralPill);
-    doc.roundedRect(pillX, cy - pillH / 2, pillW, pillH, 3.5, 3.5, 'F');
-    doc.setTextColor(positive ? C.emeraldDark : negative ? C.redDark : C.muted);
-    doc.text(netText, pillX + pillW / 2, cy + 1.25, { align: 'center' });
-
-    // Row divider.
-    doc.setDrawColor(C.line);
-    doc.setLineWidth(0.2);
-    doc.line(M, y + rowH, M + W, y + rowH);
-    y += rowH;
-  });
-
-  // Bottom line of the table.
-  doc.setDrawColor(C.line);
-  doc.setLineWidth(0.4);
-  doc.line(M, y, M + W, y);
-  y += 8;
-
-  // Winner and loss highlights.
-  const winner = results.find(r => r.net > 0);
-  const loser = [...results].reverse().find(r => r.net < 0);
-  const hlW = (W - gap) / 2;
-  const hlH = 16;
-
-  const highlight = (x: number, label: string, name: string, net: number, tone: 'good' | 'bad') => {
-    doc.setFillColor(tone === 'good' ? C.mint : C.redRow);
-    doc.setDrawColor(tone === 'good' ? C.line : '#FECACA');
-    doc.setLineWidth(0.3);
-    doc.roundedRect(x, y, hlW, hlH, 3, 3, 'FD');
-    doc.setFillColor(tone === 'good' ? C.emerald : C.red);
-    doc.roundedRect(x + 4, y + 4, 2, hlH - 8, 1, 1, 'F');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(tone === 'good' ? C.emeraldDark : C.redDark);
-    doc.setCharSpace(0.4);
-    doc.text(label, x + 9, y + 6.2);
-    doc.setCharSpace(0);
-
-    doc.setFontSize(10.5);
-    doc.setTextColor(C.ink);
-    const value = money(net, true);
-    const valueW = doc.getTextWidth(value);
-    doc.setTextColor(tone === 'good' ? C.emeraldDark : C.redDark);
-    doc.text(value, x + hlW - 5, y + 11.6, { align: 'right' });
-    doc.setTextColor(C.ink);
-    doc.text(fit(name, hlW - 17 - valueW), x + 9, y + 11.6);
-  };
-
-  if (winner && loser) {
-    highlight(M, 'TOP WINNER', winner.name, winner.net, 'good');
-    highlight(M + hlW + gap, 'BIGGEST LOSS', loser.name, loser.net, 'bad');
-    y += hlH + 8;
-  } else if (results.length > 0) {
-    doc.setFillColor(C.mint);
-    doc.roundedRect(M, y, W, hlH, 3, 3, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(C.emeraldDark);
-    doc.text('All players are even. No payments are needed.', M + 9, y + 9.6);
-    y += hlH + 8;
-  }
-
-  // Payments card list.
-  let paymentsContinuation = false;
-  const paymentHeader = () => {
-    if (paymentsContinuation) {
-      y = sectionTitle('Payments (continued)', undefined, y + 5);
-    } else {
-      y = sectionTitle('Who Pays Whom', 'Each row shows one payment from one player to another. Mark it paid in the app after the transfer.', y + 2);
-    }
-  };
-
-  if (y + 30 > BOTTOM) {
-    y = drawPage(true);
-    paymentsContinuation = true;
-  }
-  paymentHeader();
-
-  if (payments.length === 0) {
-    doc.setFillColor(C.white);
-    doc.setDrawColor(C.line);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(M, y, W, 15, 3, 3, 'FD');
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.setTextColor(C.muted);
-    doc.text(
-      session.status === 'ended'
-        ? 'No payments are needed. All players are even.'
-        : 'End the game to calculate the payments.',
-      M + 8, y + 9.2,
+    // Summary cards.
+    const gap = 4;
+    const cardW = (W - gap * 2) / 3;
+    const thirdValue = payments.length === 0
+      ? 'None'
+      : pendingAmount > 0
+        ? money(pendingAmount)
+        : 'All paid';
+    statCard(M, y, cardW, 'HANDS PLAYED', String(handsPlayed), C.emerald, C.ink);
+    statCard(M + cardW + gap, y, cardW, 'TOTAL BUY-IN', money(totalBuyIn), C.emerald, C.ink);
+    statCard(
+      M + (cardW + gap) * 2, y, cardW, 'STILL TO PAY', thirdValue,
+      pendingAmount > 0 ? C.amber : C.emerald,
+      pendingAmount > 0 ? C.amber : C.emeraldDark,
     );
-    y += 15;
-  }
+    y += 23 + 6;
 
-  payments.forEach(p => {
-    const rowH = 15;
-    if (y + rowH + 2 > BOTTOM) {
-      y = drawPage(true);
-      paymentsContinuation = true;
-      y = sectionTitle('Payments (continued)', undefined, y + 5);
+    // Player results table.
+    const col = { rank: 5, name: 13, buyIn: 112, stack: 145, net: W - 5 };
+    const drawTableHeader = (top: number): number => {
+      const h = 9;
+      doc.setFillColor(C.ink);
+      doc.roundedRect(M, top, W, h, 2.5, 2.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(C.headerSub);
+      doc.text('#', M + col.rank, top + 5.9, { align: 'center' });
+      doc.text('PLAYER', M + col.name, top + 5.9);
+      doc.text('BUY-IN', M + col.buyIn, top + 5.9, { align: 'right' });
+      doc.text('FINAL STACK', M + col.stack, top + 5.9, { align: 'right' });
+      doc.text('NET GAIN / LOSS', M + col.net, top + 5.9, { align: 'right' });
+      return top + h;
+    };
+
+    y = sectionTitle('Player Results', 'Total gain or loss for each player at the end of the game.', y + 2);
+    y = drawTableHeader(y);
+
+    results.forEach((r, i) => {
+      const rowH = 11;
+      const cy = y + rowH / 2;
+      if (i % 2 === 1) {
+        doc.setFillColor(C.mintRow);
+        doc.rect(M, y, W, rowH, 'F');
+      }
+
+      const positive = r.net > 0;
+      const negative = r.net < 0;
+
+      // Rank badge.
+      doc.setFillColor(positive ? C.emerald : C.neutral);
+      doc.circle(M + col.rank, cy, 3, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(positive ? C.white : C.muted);
+      doc.text(String(i + 1), M + col.rank, cy + 1.05, { align: 'center' });
+
+      // Player name.
+      doc.setFontSize(10);
+      doc.setTextColor(C.ink);
+      doc.text(fit(doc, r.name, 66), M + col.name, cy + 1.25);
+
+      // Buy-in and final stack.
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(C.muted);
+      doc.text(money(r.buyIn), M + col.buyIn, cy + 1.15, { align: 'right' });
+      doc.text(money(r.stack), M + col.stack, cy + 1.15, { align: 'right' });
+
+      // Net gain or loss pill.
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.6);
+      const netText = fit(doc, money(r.net, true), 34);
+      const pillW = Math.max(24, doc.getTextWidth(netText) + 8);
+      const pillH = 7;
+      const pillX = M + col.net - pillW;
+      doc.setFillColor(positive ? '#D1FAE5' : negative ? C.redSoft : C.neutralPill);
+      doc.roundedRect(pillX, cy - pillH / 2, pillW, pillH, 3.5, 3.5, 'F');
+      doc.setTextColor(positive ? C.emeraldDark : negative ? C.redDark : C.muted);
+      doc.text(netText, pillX + pillW / 2, cy + 1.25, { align: 'center' });
+
+      // Row divider.
+      doc.setDrawColor(C.line);
+      doc.setLineWidth(0.2);
+      doc.line(M, y + rowH, M + W, y + rowH);
+      y += rowH;
+    });
+
+    // Bottom line of the table.
+    doc.setDrawColor(C.line);
+    doc.setLineWidth(0.4);
+    doc.line(M, y, M + W, y);
+    y += 8;
+
+    // Winner and loss highlights.
+    const winner = results.find(r => r.net > 0);
+    const loser = [...results].reverse().find(r => r.net < 0);
+    const hlW = (W - gap) / 2;
+    const hlH = 16;
+
+    const highlight = (x: number, label: string, name: string, net: number, tone: 'good' | 'bad') => {
+      doc.setFillColor(tone === 'good' ? C.mint : C.redRow);
+      doc.setDrawColor(tone === 'good' ? C.line : '#FECACA');
+      doc.setLineWidth(0.3);
+      doc.roundedRect(x, y, hlW, hlH, 3, 3, 'FD');
+      doc.setFillColor(tone === 'good' ? C.emerald : C.red);
+      doc.roundedRect(x + 4, y + 4, 2, hlH - 8, 1, 1, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
+      doc.setTextColor(tone === 'good' ? C.emeraldDark : C.redDark);
+      doc.setCharSpace(0.4);
+      doc.text(label, x + 9, y + 6.2);
+      doc.setCharSpace(0);
+
+      doc.setFontSize(10.5);
+      doc.setTextColor(C.ink);
+      const value = money(net, true);
+      const valueW = doc.getTextWidth(value);
+      doc.setTextColor(tone === 'good' ? C.emeraldDark : C.redDark);
+      doc.text(value, x + hlW - 5, y + 11.6, { align: 'right' });
+      doc.setTextColor(C.ink);
+      doc.text(fit(doc, name, hlW - 17 - valueW), x + 9, y + 11.6);
+    };
+
+    if (winner && loser) {
+      highlight(M, 'TOP WINNER', winner.name, winner.net, 'good');
+      highlight(M + hlW + gap, 'BIGGEST LOSS', loser.name, loser.net, 'bad');
+      y += hlH + 8;
+    } else if (results.length > 0) {
+      doc.setFillColor(C.mint);
+      doc.roundedRect(M, y, W, hlH, 3, 3, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(C.emeraldDark);
+      doc.text('All players are even. No payments are needed.', M + 9, y + 9.6);
+      y += hlH + 8;
     }
-    const from = nameOf.get(p.fromPlayerId) || 'Unknown';
-    const to = nameOf.get(p.toPlayerId) || 'Unknown';
-    const done = p.status === 'completed';
 
-    doc.setFillColor(C.white);
-    doc.setDrawColor(C.line);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(M, y, W, rowH, 3, 3, 'FD');
+    // Payments card list.
+    y = sectionTitle('Who Pays Whom', 'Each row shows one payment from one player to another. Mark it paid in the app after the transfer.', y + 2);
 
-    doc.setFillColor(done ? C.emerald : C.amber);
-    doc.roundedRect(M + 4, y + 4, 2, rowH - 8, 1, 1, 'F');
+    if (payments.length === 0) {
+      doc.setFillColor(C.white);
+      doc.setDrawColor(C.line);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(M, y, W, 15, 3, 3, 'FD');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(C.muted);
+      doc.text(
+        session.status === 'ended'
+          ? 'No payments are needed. All players are even.'
+          : 'End the game to calculate the payments.',
+        M + 8, y + 9.2,
+      );
+      y += 15;
+    }
 
-    const cy = y + rowH / 2;
+    payments.forEach(p => {
+      const rowH = 15;
+      const from = nameOf.get(p.fromPlayerId) || 'Unknown';
+      const to = nameOf.get(p.toPlayerId) || 'Unknown';
+      const done = p.status === 'completed';
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(C.ink);
-    doc.text(fit(from, 42), M + 10, cy + 1.2);
+      doc.setFillColor(C.white);
+      doc.setDrawColor(C.line);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(M, y, W, rowH, 3, 3, 'FD');
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(C.muted);
-    doc.text('pays', M + 58, cy + 1.1, { align: 'center' });
+      doc.setFillColor(done ? C.emerald : C.amber);
+      doc.roundedRect(M + 4, y + 4, 2, rowH - 8, 1, 1, 'F');
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(C.emeraldDark);
-    doc.text(fit(to, 46), M + 66, cy + 1.2);
+      const cy = y + rowH / 2;
 
-    doc.setFontSize(9.6);
-    doc.setTextColor(C.ink);
-    doc.text(money(p.amount), M + 150, cy + 1.2, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(C.ink);
+      doc.text(fit(doc, from, 42), M + 10, cy + 1.2);
 
-    // Status pill.
-    const pillW = 19;
-    const pillH = 6.6;
-    const pillX = M + W - 5 - pillW;
-    doc.setFillColor(done ? '#D1FAE5' : C.amberSoft);
-    doc.roundedRect(pillX, cy - pillH / 2, pillW, pillH, 3.3, 3.3, 'F');
-    doc.setFontSize(6.6);
-    doc.setTextColor(done ? C.emeraldDark : C.amber);
-    doc.setCharSpace(0.3);
-    doc.text(done ? 'PAID' : 'PENDING', pillX + pillW / 2, cy + 0.95, { align: 'center' });
-    doc.setCharSpace(0);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(C.muted);
+      doc.text('pays', M + 58, cy + 1.1, { align: 'center' });
 
-    y += rowH + 2.5;
-  });
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(C.emeraldDark);
+      doc.text(fit(doc, to, 46), M + 66, cy + 1.2);
 
-  // Footer with page numbers on every page.
-  const total = doc.getNumberOfPages();
-  for (let i = 1; i <= total; i++) {
-    doc.setPage(i);
-    doc.setDrawColor(C.line);
-    doc.setLineWidth(0.3);
-    doc.line(M, PAGE_H - 14, PAGE_W - M, PAGE_H - 14);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(C.muted);
-    doc.text('Generated by Pokerly', M, PAGE_H - 9.5);
-    doc.text(`Page ${i} of ${total}`, PAGE_W - M, PAGE_H - 9.5, { align: 'right' });
-  }
+      doc.setFontSize(9.6);
+      doc.setTextColor(C.ink);
+      doc.text(money(p.amount), M + 150, cy + 1.2, { align: 'right' });
+
+      // Status pill.
+      const pillW = 19;
+      const pillH = 6.6;
+      const pillX = M + W - 5 - pillW;
+      doc.setFillColor(done ? '#D1FAE5' : C.amberSoft);
+      doc.roundedRect(pillX, cy - pillH / 2, pillW, pillH, 3.3, 3.3, 'F');
+      doc.setFontSize(6.6);
+      doc.setTextColor(done ? C.emeraldDark : C.amber);
+      doc.setCharSpace(0.3);
+      doc.text(done ? 'PAID' : 'PENDING', pillX + pillW / 2, cy + 0.95, { align: 'center' });
+      doc.setCharSpace(0);
+
+      y += rowH + 2.5;
+    });
+
+    return y;
+  };
+
+  // First pass measures the full content height. If it is too tall for one
+  // page, the second pass squeezes everything vertically to fit.
+  const draft = new jsPDF({ unit: 'mm', format: 'a4' });
+  const endY = paint(draft);
+  const k = Math.min(1, (BOTTOM - 2) / endY);
+
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  paint(squeezed(doc, k));
+
+  // Single page footer.
+  doc.setDrawColor(C.line);
+  doc.setLineWidth(0.3);
+  doc.line(M, PAGE_H - 14, PAGE_W - M, PAGE_H - 14);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(C.muted);
+  doc.text('Generated by Pokerly', M, PAGE_H - 9.5);
+  doc.text('Page 1 of 1', PAGE_W - M, PAGE_H - 9.5, { align: 'right' });
 
   return doc;
 }
