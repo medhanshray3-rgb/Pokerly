@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Download, X, Smartphone, Apple, Share, Loader2, CheckCircle2, ExternalLink, MonitorDown,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { useDownloadStore } from '../store/useDownloadStore';
 import {
   downloadApk, checkLatestApk, formatBytes, getGithubRepo, isIOS, isSafari, isStandalone,
@@ -32,6 +33,7 @@ export function DownloadDialog() {
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [downloadError, setDownloadError] = useState('');
   const [downloadStarted, setDownloadStarted] = useState(false);
+  const native = Capacitor.isNativePlatform();
   const [installAvailable, setInstallAvailable] = useState(() => getInstallPrompt() !== null);
   const [installed, setInstalled] = useState(false);
   const [retry, setRetry] = useState<() => void>(() => () => {});
@@ -81,7 +83,7 @@ export function DownloadDialog() {
     };
   }, [open, setOpen]);
 
-  if (!open) return null;
+  if (native || !open) return null;
 
   const close = () => setOpen(false);
 

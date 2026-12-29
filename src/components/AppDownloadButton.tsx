@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Download } from 'lucide-react';
 import { useDownloadStore } from '../store/useDownloadStore';
 
@@ -8,6 +9,9 @@ interface Props {
 
 export function AppDownloadButton({ variant = 'header', className = '' }: Props) {
   const setOpen = useDownloadStore(s => s.setOpen);
+
+  // The installed app must not offer a download of itself.
+  if (Capacitor.isNativePlatform()) return null;
 
   if (variant === 'home') {
     return (
